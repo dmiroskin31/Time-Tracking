@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { Clock, Calendar, Save } from 'lucide-react';
@@ -21,29 +21,33 @@ export function TimeEntryForm() {
   const [notes, setNotes] = useState('');
   const [message, setMessage] = useState('');
 
+  const loadActivities = useCallback(async () => {
+    if (!user) return;
+
+    try {
+      const { data } = await supabase
+        .from('activities')
+        .select('*')
+        .eq('user_id', user.id)
+        .eq('is_archived', false)
+        .order('name');
+
+      if (data && data.length > 0) {
+        setActivities(data);
+        setSelectedActivity(data[0].id);
+      }
+    } catch (error) {
+      console.error('Failed to load activities:', error);
+    }
+  }, [user]);
+
   useEffect(() => {
     loadActivities();
     const now = new Date();
     const currentHour = now.getHours();
     const currentMinute = now.getMinutes() >= 30 ? '30' : '00';
     setSelectedTime(`${currentHour.toString().padStart(2, '0')}:${currentMinute}`);
-  }, [user]);
-
-  const loadActivities = async () => {
-    if (!user) return;
-
-    const { data } = await supabase
-      .from('activities')
-      .select('*')
-      .eq('user_id', user.id)
-      .eq('is_archived', false)
-      .order('name');
-
-    if (data && data.length > 0) {
-      setActivities(data);
-      setSelectedActivity(data[0].id);
-    }
-  };
+  }, [loadActivities]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -18,62 +18,64 @@ export function CalendarView() {
   const { user } = useAuth();
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [monthData, setMonthData] = useState<Record<string, DayData>>({});
-  const [activities, setActivities] = useState<Record<string, Activity>>({});
+
+  const loadMonthData = useCallback(async () => {
+    if (!user) return;
+
+    try {
+      const { data: activitiesData } = await supabase
+        .from('activities')
+        .select('*')
+        .eq('user_id', user.id);
+
+      const activitiesMap: Record<string, Activity> = {};
+      if (activitiesData) {
+        activitiesData.forEach(activity => {
+          activitiesMap[activity.id] = activity;
+        });
+      }
+
+      const firstDay = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1);
+      const lastDay = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 0);
+
+      const { data: entriesData } = await supabase
+        .from('time_entries')
+        .select('*')
+        .eq('user_id', user.id)
+        .gte('entry_date', firstDay.toISOString().split('T')[0])
+        .lte('entry_date', lastDay.toISOString().split('T')[0]);
+
+      if (entriesData) {
+        const dataByDay: Record<string, DayData> = {};
+
+        entriesData.forEach((entry: TimeEntry) => {
+          if (!dataByDay[entry.entry_date]) {
+            dataByDay[entry.entry_date] = {
+              date: entry.entry_date,
+              totalMinutes: 0,
+              entries: [],
+              activities: []
+            };
+          }
+          dataByDay[entry.entry_date].totalMinutes += entry.duration_minutes;
+          dataByDay[entry.entry_date].entries.push(entry);
+
+          const activity = activitiesMap[entry.activity_id];
+          if (activity && !dataByDay[entry.entry_date].activities.find(a => a.id === activity.id)) {
+            dataByDay[entry.entry_date].activities.push(activity);
+          }
+        });
+
+        setMonthData(dataByDay);
+      }
+    } catch (error) {
+      console.error('Failed to load calendar data:', error);
+    }
+  }, [user, currentMonth]);
 
   useEffect(() => {
     loadMonthData();
-  }, [user, currentMonth]);
-
-  const loadMonthData = async () => {
-    if (!user) return;
-
-    const { data: activitiesData } = await supabase
-      .from('activities')
-      .select('*')
-      .eq('user_id', user.id);
-
-    if (activitiesData) {
-      const activitiesMap: Record<string, Activity> = {};
-      activitiesData.forEach(activity => {
-        activitiesMap[activity.id] = activity;
-      });
-      setActivities(activitiesMap);
-    }
-
-    const firstDay = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1);
-    const lastDay = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 0);
-
-    const { data: entriesData } = await supabase
-      .from('time_entries')
-      .select('*')
-      .eq('user_id', user.id)
-      .gte('entry_date', firstDay.toISOString().split('T')[0])
-      .lte('entry_date', lastDay.toISOString().split('T')[0]);
-
-    if (entriesData && activitiesData) {
-      const dataByDay: Record<string, DayData> = {};
-
-      entriesData.forEach((entry: TimeEntry) => {
-        if (!dataByDay[entry.entry_date]) {
-          dataByDay[entry.entry_date] = {
-            date: entry.entry_date,
-            totalMinutes: 0,
-            entries: [],
-            activities: []
-          };
-        }
-        dataByDay[entry.entry_date].totalMinutes += entry.duration_minutes;
-        dataByDay[entry.entry_date].entries.push(entry);
-
-        const activity = activitiesMap[entry.activity_id];
-        if (activity && !dataByDay[entry.entry_date].activities.find(a => a.id === activity.id)) {
-          dataByDay[entry.entry_date].activities.push(activity);
-        }
-      });
-
-      setMonthData(dataByDay);
-    }
-  };
+  }, [loadMonthData]);
 
   const getDaysInMonth = () => {
     const year = currentMonth.getFullYear();
