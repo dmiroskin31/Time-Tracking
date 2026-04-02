@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
@@ -15,39 +15,43 @@ export function TimelineView() {
   const [activities, setActivities] = useState<Record<string, Activity>>({});
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
 
+  const loadData = useCallback(async () => {
+    if (!user) return;
+
+    try {
+      const { data: activitiesData } = await supabase
+        .from('activities')
+        .select('*')
+        .eq('user_id', user.id);
+
+      if (activitiesData) {
+        const activitiesMap: Record<string, Activity> = {};
+        activitiesData.forEach(activity => {
+          activitiesMap[activity.id] = activity;
+        });
+        setActivities(activitiesMap);
+      }
+
+      const { data: entriesData } = await supabase
+        .from('time_entries')
+        .select('*')
+        .eq('user_id', user.id)
+        .eq('entry_date', selectedDate)
+        .order('start_time');
+
+      setEntries(entriesData || []);
+    } catch (error) {
+      console.error('Failed to load timeline data:', error);
+    }
+  }, [user, selectedDate]);
+
   useEffect(() => {
     loadData();
     const interval = setInterval(() => {
       loadData();
     }, 2000);
     return () => clearInterval(interval);
-  }, [user, selectedDate]);
-
-  const loadData = async () => {
-    if (!user) return;
-
-    const { data: activitiesData } = await supabase
-      .from('activities')
-      .select('*')
-      .eq('user_id', user.id);
-
-    if (activitiesData) {
-      const activitiesMap: Record<string, Activity> = {};
-      activitiesData.forEach(activity => {
-        activitiesMap[activity.id] = activity;
-      });
-      setActivities(activitiesMap);
-    }
-
-    const { data: entriesData } = await supabase
-      .from('time_entries')
-      .select('*')
-      .eq('user_id', user.id)
-      .eq('entry_date', selectedDate)
-      .order('start_time');
-
-    setEntries(entriesData || []);
-  };
+  }, [loadData]);
 
   const deleteEntry = async (id: string) => {
     await supabase.from('time_entries').delete().eq('id', id);

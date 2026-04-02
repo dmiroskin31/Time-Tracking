@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { Plus, CreditCard as Edit2, Archive, Check, X } from 'lucide-react';
@@ -20,26 +20,30 @@ export function ActivityManager() {
   const [formData, setFormData] = useState({ name: '', color: PRESET_COLORS[0] });
   const [showArchived, setShowArchived] = useState(false);
 
-  useEffect(() => {
-    loadActivities();
-  }, [user, showArchived]);
-
-  const loadActivities = async () => {
+  const loadActivities = useCallback(async () => {
     if (!user) return;
 
-    const query = supabase
-      .from('activities')
-      .select('*')
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: false });
+    try {
+      const query = supabase
+        .from('activities')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false });
 
-    if (!showArchived) {
-      query.eq('is_archived', false);
+      if (!showArchived) {
+        query.eq('is_archived', false);
+      }
+
+      const { data } = await query;
+      setActivities(data || []);
+    } catch (error) {
+      console.error('Failed to load activities:', error);
     }
+  }, [user, showArchived]);
 
-    const { data } = await query;
-    setActivities(data || []);
-  };
+  useEffect(() => {
+    loadActivities();
+  }, [loadActivities]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { BarChart3, PieChart, TrendingUp, Calendar } from 'lucide-react';
@@ -18,25 +18,16 @@ interface ActivityStats {
 
 export function Analytics() {
   const { user } = useAuth();
-  const [activities, setActivities] = useState<Record<string, Activity>>({});
   const [stats, setStats] = useState<ActivityStats[]>([]);
   const [periodType, setPeriodType] = useState<PeriodType>('week');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [totalHours, setTotalHours] = useState(0);
 
-  useEffect(() => {
-    loadData();
-    const interval = setInterval(() => {
-      loadData();
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [user, periodType, startDate, endDate]);
-
-  const getDateRange = () => {
+  const getDateRange = useCallback(() => {
     const today = new Date();
-    let start = new Date();
-    let end = new Date();
+    const start = new Date();
+    const end = new Date();
 
     if (periodType === 'custom') {
       if (!startDate || !endDate) return null;
@@ -55,61 +46,73 @@ export function Analytics() {
       start: start.toISOString().split('T')[0],
       end: end.toISOString().split('T')[0]
     };
-  };
+  }, [periodType, startDate, endDate]);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     if (!user) return;
 
     const dateRange = getDateRange();
     if (!dateRange) return;
 
-    const { data: activitiesData } = await supabase
-      .from('activities')
-      .select('*')
-      .eq('user_id', user.id);
+    try {
+      const { data: activitiesData } = await supabase
+        .from('activities')
+        .select('*')
+        .eq('user_id', user.id);
 
-    if (activitiesData) {
-      const activitiesMap: Record<string, Activity> = {};
-      activitiesData.forEach(activity => {
-        activitiesMap[activity.id] = activity;
-      });
-      setActivities(activitiesMap);
+      let activities: Record<string, Activity> = {};
+      if (activitiesData) {
+        activities = {};
+        activitiesData.forEach(activity => {
+          activities[activity.id] = activity;
+        });
+      }
+
+      const { data: entriesData } = await supabase
+        .from('time_entries')
+        .select('*')
+        .eq('user_id', user.id)
+        .gte('entry_date', dateRange.start)
+        .lte('entry_date', dateRange.end);
+
+      if (entriesData && activitiesData) {
+        const activityStats: Record<string, { totalMinutes: number; entries: number }> = {};
+
+        entriesData.forEach((entry: TimeEntry) => {
+          if (!activityStats[entry.activity_id]) {
+            activityStats[entry.activity_id] = { totalMinutes: 0, entries: 0 };
+          }
+          activityStats[entry.activity_id].totalMinutes += entry.duration_minutes;
+          activityStats[entry.activity_id].entries += 1;
+        });
+
+        const totalMinutes = Object.values(activityStats).reduce((sum, stat) => sum + stat.totalMinutes, 0);
+        setTotalHours(totalMinutes / 60);
+
+        const statsArray: ActivityStats[] = Object.entries(activityStats)
+          .map(([activityId, stat]) => ({
+            activity: activities[activityId],
+            totalMinutes: stat.totalMinutes,
+            percentage: totalMinutes > 0 ? (stat.totalMinutes / totalMinutes) * 100 : 0,
+            entries: stat.entries
+          }))
+          .filter(stat => stat.activity)
+          .sort((a, b) => b.totalMinutes - a.totalMinutes);
+
+        setStats(statsArray);
+      }
+    } catch (error) {
+      console.error('Failed to load analytics data:', error);
     }
+  }, [user, getDateRange]);
 
-    const { data: entriesData } = await supabase
-      .from('time_entries')
-      .select('*')
-      .eq('user_id', user.id)
-      .gte('entry_date', dateRange.start)
-      .lte('entry_date', dateRange.end);
-
-    if (entriesData && activitiesData) {
-      const activityStats: Record<string, { totalMinutes: number; entries: number }> = {};
-
-      entriesData.forEach((entry: TimeEntry) => {
-        if (!activityStats[entry.activity_id]) {
-          activityStats[entry.activity_id] = { totalMinutes: 0, entries: 0 };
-        }
-        activityStats[entry.activity_id].totalMinutes += entry.duration_minutes;
-        activityStats[entry.activity_id].entries += 1;
-      });
-
-      const totalMinutes = Object.values(activityStats).reduce((sum, stat) => sum + stat.totalMinutes, 0);
-      setTotalHours(totalMinutes / 60);
-
-      const statsArray: ActivityStats[] = Object.entries(activityStats)
-        .map(([activityId, stat]) => ({
-          activity: activitiesMap[activityId],
-          totalMinutes: stat.totalMinutes,
-          percentage: (stat.totalMinutes / totalMinutes) * 100,
-          entries: stat.entries
-        }))
-        .filter(stat => stat.activity)
-        .sort((a, b) => b.totalMinutes - a.totalMinutes);
-
-      setStats(statsArray);
-    }
-  };
+  useEffect(() => {
+    loadData();
+    const interval = setInterval(() => {
+      loadData();
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [loadData]);
 
   const formatHours = (minutes: number) => {
     const hours = Math.floor(minutes / 60);
